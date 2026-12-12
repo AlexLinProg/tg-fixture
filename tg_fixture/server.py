@@ -13,15 +13,34 @@ class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
         self.next_message_id = 1
+        self.next_update_id = 1
+        self.updates = []
+
+    def push_update(self, update):
+        with self.lock:
+            update["update_id"] = self.next_update_id
+            self.next_update_id += 1
+            self.updates.append(update)
+            return update
 
     def call(self, method, params):
         handler = getattr(self, "m_" + method, None)
         if handler is None:
             return 404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"}
-        return 200, {"ok": True, "result": handler(params)}
+        with self.lock:
+            result = handler(params)
+        return 200, {"ok": True, "result": result}
 
     def m_getMe(self, params):
         return BOT_USER
+
+    def m_getUpdates(self, params):
+        offset = int(params.get("offset", 0))
+        limit = int(params.get("limit", 100))
+        # как в настоящем api: offset подтверждает всё, что было до него
+        if offset:
+            self.updates = [u for u in self.updates if u["update_id"] >= offset]
+        return self.updates[:limit]
 
     def m_sendMessage(self, params):
         message = {
@@ -59,7 +78,11 @@ class Handler(BaseHTTPRequestHandler):
         return params
 
     def handle_any(self):
-        match = BOT_PATH.match(self.path.split("?")[0])
+        path = self.path.split("?")[0]
+        if path == "/fixture/updates" and self.command == "POST":
+            self.send_json(200, {"ok": True, "result": self.fixture.push_update(self.read_params())})
+            return
+        match = BOT_PATH.match(path)
         if not match:
             self.send_json(404, {"ok": False, "error_code": 404, "description": "Not Found"})
             return
