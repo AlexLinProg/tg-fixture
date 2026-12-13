@@ -12,12 +12,16 @@ TEST_USER = {"id": 42, "is_bot": False, "first_name": "Tester"}
 
 class Fixture:
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.lock = threading.Lock()
         self.next_message_id = 1
         self.next_update_id = 1
         self.updates = []
         self.sent = []
         self.next_callback_id = 1
+        self.calls = []
 
     def push_update(self, update):
         with self.lock:
@@ -62,6 +66,7 @@ class Fixture:
         if handler is None:
             return 404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"}
         with self.lock:
+            self.calls.append({"method": method, "params": params})
             result = handler(params)
         return 200, {"ok": True, "result": result}
 
@@ -120,6 +125,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_any(self):
         path = self.path.split("?")[0]
+        if path == "/fixture/calls":
+            with self.fixture.lock:
+                calls = list(self.fixture.calls)
+            method = dict(parse_qsl(self.path.partition("?")[2])).get("method")
+            if method:
+                calls = [c for c in calls if c["method"] == method]
+            self.send_json(200, {"ok": True, "result": calls})
+            return
+        if path == "/fixture/reset" and self.command == "POST":
+            with self.fixture.lock:
+                self.fixture.reset()
+            self.send_json(200, {"ok": True, "result": True})
+            return
         if path == "/fixture/updates" and self.command == "POST":
             self.send_json(200, {"ok": True, "result": self.fixture.push_update(self.read_params())})
             return
