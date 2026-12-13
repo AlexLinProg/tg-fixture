@@ -17,6 +17,7 @@ class Fixture:
         self.next_update_id = 1
         self.updates = []
         self.sent = []
+        self.next_callback_id = 1
 
     def push_update(self, update):
         with self.lock:
@@ -37,6 +38,24 @@ class Fixture:
             "text": text,
         }
         return self.push_update({"message": message})
+
+    def click(self, data, message_id=None):
+        # жмём кнопку под последним сообщением бота (или под конкретным)
+        with self.lock:
+            candidates = [m for m in self.sent if message_id is None or m["message_id"] == int(message_id)]
+            if not candidates:
+                raise LookupError("бот ещё не отправлял такого сообщения")
+            message = candidates[-1]
+            callback_id = str(self.next_callback_id)
+            self.next_callback_id += 1
+        callback = {
+            "id": callback_id,
+            "from": dict(TEST_USER, id=message["chat"]["id"]),
+            "message": message,
+            "chat_instance": "fixture",
+            "data": data,
+        }
+        return self.push_update({"callback_query": callback})
 
     def call(self, method, params):
         handler = getattr(self, "m_" + method, None)
@@ -72,6 +91,9 @@ class Fixture:
         self.sent.append(message)
         return message
 
+    def m_answerCallbackQuery(self, params):
+        return True
+
 
 class Handler(BaseHTTPRequestHandler):
     fixture = None
@@ -104,6 +126,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/fixture/message" and self.command == "POST":
             params = self.read_params()
             update = self.fixture.user_message(params.get("chat_id", TEST_USER["id"]), params["text"])
+            self.send_json(200, {"ok": True, "result": update})
+            return
+        if path == "/fixture/click" and self.command == "POST":
+            params = self.read_params()
+            try:
+                update = self.fixture.click(params["data"], params.get("message_id"))
+            except LookupError as error:
+                self.send_json(404, {"ok": False, "description": str(error)})
+                return
             self.send_json(200, {"ok": True, "result": update})
             return
         match = BOT_PATH.match(path)
