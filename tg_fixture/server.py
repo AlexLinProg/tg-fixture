@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BOT_PATH = re.compile(r"^/bot([^/]+)/(\w+)$")
 BOT_USER = {"id": 1, "is_bot": True, "first_name": "Fixture", "username": "fixture_bot"}
+TEST_USER = {"id": 42, "is_bot": False, "first_name": "Tester"}
 
 
 class Fixture:
@@ -15,6 +16,7 @@ class Fixture:
         self.next_message_id = 1
         self.next_update_id = 1
         self.updates = []
+        self.sent = []
 
     def push_update(self, update):
         with self.lock:
@@ -22,6 +24,19 @@ class Fixture:
             self.next_update_id += 1
             self.updates.append(update)
             return update
+
+    def user_message(self, chat_id, text):
+        with self.lock:
+            message_id = self.next_message_id
+            self.next_message_id += 1
+        message = {
+            "message_id": message_id,
+            "from": dict(TEST_USER, id=int(chat_id)),
+            "chat": {"id": int(chat_id), "type": "private"},
+            "date": int(time.time()),
+            "text": text,
+        }
+        return self.push_update({"message": message})
 
     def call(self, method, params):
         handler = getattr(self, "m_" + method, None)
@@ -50,7 +65,11 @@ class Fixture:
             "date": int(time.time()),
             "text": params["text"],
         }
+        markup = params.get("reply_markup")
+        if markup:
+            message["reply_markup"] = json.loads(markup) if isinstance(markup, str) else markup
         self.next_message_id += 1
+        self.sent.append(message)
         return message
 
 
@@ -81,6 +100,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/fixture/updates" and self.command == "POST":
             self.send_json(200, {"ok": True, "result": self.fixture.push_update(self.read_params())})
+            return
+        if path == "/fixture/message" and self.command == "POST":
+            params = self.read_params()
+            update = self.fixture.user_message(params.get("chat_id", TEST_USER["id"]), params["text"])
+            self.send_json(200, {"ok": True, "result": update})
             return
         match = BOT_PATH.match(path)
         if not match:
