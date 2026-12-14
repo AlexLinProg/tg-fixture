@@ -198,8 +198,3 @@ def make_server(host="127.0.0.1", port=8081, fixture=None):
     handler = type("BoundHandler", (Handler,), {"fixture": fixture or Fixture()})
     return ThreadingHTTPServer((host, port), handler)
 
-
-if __name__ == "__main__":
-    server = make_server()
-    print("слушаю на http://127.0.0.1:8081")
-    server.serve_forever()
