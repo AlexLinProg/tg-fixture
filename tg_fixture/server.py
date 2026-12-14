@@ -10,12 +10,22 @@ BOT_USER = {"id": 1, "is_bot": True, "first_name": "Fixture", "username": "fixtu
 TEST_USER = {"id": 42, "is_bot": False, "first_name": "Tester"}
 
 
+class BadRequest(Exception):
+    pass
+
+
+def require(params, *names):
+    for name in names:
+        if params.get(name) in (None, ""):
+            raise BadRequest(f"Bad Request: {name} is empty")
+
+
 class Fixture:
     def __init__(self):
+        self.lock = threading.Lock()
         self.reset()
 
     def reset(self):
-        self.lock = threading.Lock()
         self.next_message_id = 1
         self.next_update_id = 1
         self.updates = []
@@ -67,25 +77,36 @@ class Fixture:
             return 404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"}
         with self.lock:
             self.calls.append({"method": method, "params": params})
-            result = handler(params)
+            try:
+                result = handler(params)
+            except BadRequest as error:
+                return 400, {"ok": False, "error_code": 400, "description": str(error)}
         return 200, {"ok": True, "result": result}
 
     def m_getMe(self, params):
         return BOT_USER
 
     def m_getUpdates(self, params):
-        offset = int(params.get("offset", 0))
-        limit = int(params.get("limit", 100))
+        try:
+            offset = int(params.get("offset", 0))
+            limit = int(params.get("limit", 100))
+        except (TypeError, ValueError):
+            raise BadRequest("Bad Request: offset and limit must be numbers")
         # как в настоящем api: offset подтверждает всё, что было до него
         if offset:
             self.updates = [u for u in self.updates if u["update_id"] >= offset]
         return self.updates[:limit]
 
     def m_sendMessage(self, params):
+        require(params, "chat_id", "text")
+        try:
+            chat_id = int(params["chat_id"])
+        except ValueError:
+            raise BadRequest("Bad Request: chat not found")
         message = {
             "message_id": self.next_message_id,
             "from": BOT_USER,
-            "chat": {"id": int(params["chat_id"]), "type": "private"},
+            "chat": {"id": chat_id, "type": "private"},
             "date": int(time.time()),
             "text": params["text"],
         }
@@ -97,6 +118,7 @@ class Fixture:
         return message
 
     def m_answerCallbackQuery(self, params):
+        require(params, "callback_query_id")
         return True
 
 
@@ -124,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
         return params
 
     def handle_any(self):
+        try:
+            self.route()
+        except (ValueError, KeyError) as error:
+            self.send_json(400, {"ok": False, "error_code": 400, "description": f"Bad Request: {error}"})
+
+    def route(self):
         path = self.path.split("?")[0]
         if path == "/fixture/calls":
             with self.fixture.lock:
