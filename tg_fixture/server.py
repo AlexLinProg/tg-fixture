@@ -23,6 +23,7 @@ def require(params, *names):
 class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
+        self.new_update = threading.Condition(self.lock)
         self.reset()
 
     def reset(self):
@@ -38,6 +39,7 @@ class Fixture:
             update["update_id"] = self.next_update_id
             self.next_update_id += 1
             self.updates.append(update)
+            self.new_update.notify_all()
             return update
 
     def user_message(self, chat_id, text):
@@ -90,11 +92,15 @@ class Fixture:
         try:
             offset = int(params.get("offset", 0))
             limit = int(params.get("limit", 100))
+            timeout = min(float(params.get("timeout", 0)), 30)
         except (TypeError, ValueError):
             raise BadRequest("Bad Request: offset and limit must be numbers")
         # как в настоящем api: offset подтверждает всё, что было до него
         if offset:
             self.updates = [u for u in self.updates if u["update_id"] >= offset]
+        # long polling: если апдейтов нет, ждём до timeout секунд
+        if not self.updates and timeout > 0:
+            self.new_update.wait(timeout)
         return self.updates[:limit]
 
     def m_sendMessage(self, params):
